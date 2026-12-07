@@ -10,24 +10,33 @@ from pydantic import BaseModel, Field, field_validator
 from .data import CLASS_NAMES, N_BATCH, N_CLASSES, N_FEATURES, X_BATCH, Y_BATCH
 from .model import DROPOUT_P, LAYER_WIDTHS, N_OPS, OP_KINDS, RESIDUAL_OPS
 from .runner import LOGITS_OP, baseline_gradient, run_scheme, act_bytes
+from .screen_routes import router as screen_router
 
 DEFAULT_BUDGET = 95_000
 DEFAULT_SEED = 20261206
 
 app = FastAPI(
-    title="Vibration QC Activation-Retention Lab",
-    version="1.0.0",
+    title="Vibration QC Lab — Retention & Dropout Sensitivity",
+    version="1.1.0",
     description=(
-        "Submit activation-retention (checkpointing) schemes for a small "
-        "residual+dropout vibration classifier.  Each scheme is run on the "
-        "same weights and seed as a full-retention baseline; the API reports "
-        "peak resident bytes (activations + masks, including recompute "
-        "temporaries), extra forward layer calls and the maximum gradient "
-        "difference vs the baseline.  Schemes that would exceed the shared "
-        "byte budget stop at the offending allocation and report the reason; "
-        "the remaining schemes still run."
+        "FastAPI + NumPy lab for a small residual+dropout vibration "
+        "classifier.  Two workbenches share the same deterministic weights "
+        "and built-in samples:\n\n"
+        "1. **Activation-retention lab** — `GET /topology`, `GET /samples`, "
+        "`POST /submit`: checkpointing schemes under a byte budget, exact "
+        "accounting and replay-fidelity checks.\n"
+        "2. **Dropout-mask sensitivity screen** — `GET /screen/samples` lists "
+        "the 36 numbered built-in samples; `POST /screen/run` (or the stateful "
+        "`/screen/jobs/...` flow) runs repeated dropout-on inferences against "
+        "a dropout-off baseline with per-`(seed, sample, run, layer)` masks, "
+        "early stable/unstable verdicts, batch accounting and simulated batch "
+        "failures.  Operate both from the interactive docs at `/docs`."
     ),
 )
+
+# Dropout sensitivity screening (canonical namespace + hidden /screening alias).
+app.include_router(screen_router, prefix="/screen")
+app.include_router(screen_router, prefix="/screening", include_in_schema=False)
 
 
 class Scheme(BaseModel):
@@ -154,6 +163,14 @@ def samples(limit: int = 5) -> dict[str, Any]:
         "window_samples": 500,
         "preview": X_BATCH[:limit].round(6).tolist(),
         "labels": [CLASS_NAMES[int(c)] for c in Y_BATCH[:limit]],
+        # Pointer to the Dropout-mask sensitivity screen built on these same
+        # numbered samples (ids 0..N_BATCH-1).
+        "screening": {
+            "catalog_endpoint": "/screen/samples",
+            "run_endpoint": "/screen/run",
+            "stateful_jobs_endpoint": "/screen/jobs",
+            "sample_ids": list(range(N_BATCH)),
+        },
     }
 
 
